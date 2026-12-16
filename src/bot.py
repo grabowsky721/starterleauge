@@ -106,6 +106,7 @@ def availability_embed(info: dict, votes: dict) -> discord.Embed:
     when = f"<t:{int(info.get('ts') or 0)}:F>" if info.get("ts") else "termin nieustalony"
     team_name = info.get("team") or embeds.DEFAULT_TEAM_NAME
     em = discord.Embed(title=f"Ankieta dostępności · {team_name}", description=f"Mecz: **{team_name} vs {info.get('opp') or '?'}**\nTermin: {when}", color=0x5865F2)
+    embeds.add_team_branding(em, team_name=team_name)
     em.add_field(name="Mogę grać", value=str(counts["yes"]), inline=True)
     em.add_field(name="Nie mogę", value=str(counts["no"]), inline=True)
     em.add_field(name="Nie wiem", value=str(counts["maybe"]), inline=True)
@@ -352,7 +353,9 @@ class PindolzBot(commands.Bot):
             role_id = config_int("aredl_role_id")
             content = f"<@&{role_id}>" if role_id else None
             allowed = discord.AllowedMentions(roles=bool(role_id), users=False, everyone=False)
-            await channel.send(content=content, embed=discord.Embed(title=f"Aktualizacja AREDL · {clan.get('tag') or 'klan'}", description=f"Pozycja w rankingu: **{state['rank'] or '—'}**\nRecordy: **{state['records']}**", color=0x5865F2), allowed_mentions=allowed)
+            alert = discord.Embed(title=f"Aktualizacja AREDL · {clan.get('tag') or 'klan'}", description=f"Pozycja w rankingu: **{state['rank'] or '—'}**\nRecordy: **{state['records']}**", color=0x5865F2)
+            embeds.add_team_branding(alert)
+            await channel.send(content=content, embed=alert, allowed_mentions=allowed)
         db.set_config("aredl_snapshot", json.dumps(state, ensure_ascii=False))
 
     @aredl_check.before_loop
@@ -569,6 +572,7 @@ async def setup_aredl(interaction: discord.Interaction, kanal: discord.TextChann
 @bot.tree.command(name="pomoc", description="Lista najważniejszych funkcji bota")
 async def help_command(interaction: discord.Interaction):
     em = discord.Embed(title="Pomoc · Bot Discorda", description="Automatyczne powiadomienia o meczach, ankieta dostępności po ustaleniu terminu, wydarzenia Discord, tabela, AREDL i zaplanowane wiadomości.", color=0x5865F2)
+    embeds.add_team_branding(em)
     em.add_field(name="Komendy", value="`/setup-all` i `/setup*` — konfiguracja\n`/status` — stan bota i API\n`/zaplanuj` — zaplanuj wiadomość", inline=False)
     await interaction.response.send_message(embed=em, ephemeral=True)
 
