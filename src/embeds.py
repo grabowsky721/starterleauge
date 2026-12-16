@@ -87,14 +87,19 @@ def _team_logo(team: dict) -> str | None:
     return url
 
 
+def add_team_branding(em: discord.Embed, team_name: str | None = None, team_id: int = TEAM_ID, team_data: dict | None = None) -> discord.Embed:
+    team = team_data or {"id": team_id}
+    name = str(team_name or team.get("name") or DEFAULT_TEAM_NAME)
+    em.set_author(name=name, url=TEAM_URL, icon_url=_team_logo(team))
+    em.set_footer(text=f"{name} · StarterLeague")
+    return em
+
+
 def _base(title: str, color: int, description: str | None = None, match: dict | None = None, team: dict | None = None) -> discord.Embed:
     team = team or _team_data(match)
     name = str(team.get("name") or DEFAULT_TEAM_NAME)
-    logo = _team_logo(team) if team else None
     em = discord.Embed(title=title, description=description, color=color, timestamp=datetime.now(TZ))
-    em.set_author(name=name, url=TEAM_URL, icon_url=logo)
-    em.set_footer(text=f"{name} · StarterLeague")
-    return em
+    return add_team_branding(em, team_name=name, team_data=team)
 
 
 def _opponent(match: dict) -> str:
