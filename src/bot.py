@@ -270,8 +270,9 @@ class PindolzBot(commands.Bot):
                 continue
             history = await self.fetch(self.api.get_pindolz_history)
             match = next((item for item in history if int(item.get("id") or 0) == mid), None)
-            if match:
-                await self.send_main(embed=embeds.result_embed(match))
+            if not match:
+                continue
+            await self.send_main(embed=embeds.result_embed(match))
             db.upsert_match(mid, status="finished", finished_at=datetime.now(TZ).isoformat())
 
     @live_check.before_loop
