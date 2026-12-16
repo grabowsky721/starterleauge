@@ -296,10 +296,15 @@ class PindolzBot(commands.Bot):
             if due <= now:
                 channel_id = int(item.get("channel_id") or config_int("main_channel_id") or 0)
                 target = self.get_channel(channel_id) if channel_id else None
+                if target is None and channel_id:
+                    try:
+                        target = await self.fetch_channel(channel_id)
+                    except discord.HTTPException:
+                        target = None
                 if target:
                     await target.send(item.get("text", ""))
-                item["sent"] = True
-                db.set_config(key, json.dumps(item, ensure_ascii=False))
+                    item["sent"] = True
+                    db.set_config(key, json.dumps(item, ensure_ascii=False))
 
     @scheduled_messages_loop.before_loop
     async def before_scheduled_messages(self):
