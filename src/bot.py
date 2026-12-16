@@ -354,7 +354,6 @@ class PindolzBot(commands.Bot):
             content = f"<@&{role_id}>" if role_id else None
             allowed = discord.AllowedMentions(roles=bool(role_id), users=False, everyone=False)
             alert = discord.Embed(title=f"Aktualizacja AREDL · {clan.get('tag') or 'klan'}", description=f"Pozycja w rankingu: **{state['rank'] or '—'}**\nRecordy: **{state['records']}**", color=0x5865F2)
-            embeds.add_team_branding(alert)
             await channel.send(content=content, embed=alert, allowed_mentions=allowed)
         db.set_config("aredl_snapshot", json.dumps(state, ensure_ascii=False))
 
