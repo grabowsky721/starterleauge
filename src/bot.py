@@ -104,7 +104,8 @@ class AvailabilityView(discord.ui.View):
 def availability_embed(info: dict, votes: dict) -> discord.Embed:
     counts = {key: sum(value == key for value in votes.values()) for key in ("yes", "no", "maybe")}
     when = f"<t:{int(info.get('ts') or 0)}:F>" if info.get("ts") else "termin nieustalony"
-    em = discord.Embed(title="Ankieta dostępności · PINDOLZ", description=f"Mecz z **{info.get('opp') or '?'}**\nTermin: {when}", color=0x5865F2)
+    team_name = info.get("team") or embeds.DEFAULT_TEAM_NAME
+    em = discord.Embed(title=f"Ankieta dostępności · {team_name}", description=f"Mecz: **{team_name} vs {info.get('opp') or '?'}**\nTermin: {when}", color=0x5865F2)
     em.add_field(name="Mogę grać", value=str(counts["yes"]), inline=True)
     em.add_field(name="Nie mogę", value=str(counts["no"]), inline=True)
     em.add_field(name="Nie wiem", value=str(counts["maybe"]), inline=True)
@@ -369,7 +370,7 @@ class PindolzBot(commands.Bot):
             return
         dt, match = min(eligible, key=lambda pair: pair[0])
         mid = int(match["id"])
-        info = {"opp": opponent(match), "ts": int(dt.timestamp()), "div": match.get("division"), "bo": match.get("bestOf")}
+        info = {"team": embeds._team_name(match), "opp": opponent(match), "ts": int(dt.timestamp()), "div": match.get("division"), "bo": match.get("bestOf")}
         message_key = f"poll_msg_{mid}"
         saved = db.get_config(message_key)
         if not saved:
@@ -383,7 +384,7 @@ class PindolzBot(commands.Bot):
             channel_id, message_id = map(int, saved.split(":"))
             target = self.get_channel(channel_id) or await self.fetch_channel(channel_id)
             msg = await target.fetch_message(message_id)
-            if old_info.get("ts") != info["ts"] or old_info.get("opp") != info["opp"]:
+            if old_info.get("ts") != info["ts"] or old_info.get("opp") != info["opp"] or old_info.get("team") != info["team"]:
                 await msg.edit(embed=availability_embed(info, parse_json(f"poll_votes_{mid}", {})), view=AvailabilityView(mid))
                 await target.send("Termin meczu został zmieniony. Zaktualizuj swoją dostępność w ankiecie.")
                 db.set_config(f"poll_info_{mid}", json.dumps(info))
@@ -426,7 +427,7 @@ class PindolzBot(commands.Bot):
     async def status_loop(self):
         live = await self.fetch(self.api.get_pindolz_live)
         if live:
-            activity = discord.Game(f"LIVE · vs {opponent(live[0])}")
+            activity = discord.Game(f"{embeds._team_name(live[0])} LIVE · vs {opponent(live[0])}")
         else:
             upcoming = await self.fetch(self.api.get_pindolz_upcoming)
             dt = match_datetime(upcoming[0]) if upcoming else None
@@ -567,7 +568,7 @@ async def setup_aredl(interaction: discord.Interaction, kanal: discord.TextChann
 
 @bot.tree.command(name="pomoc", description="Lista najważniejszych funkcji bota")
 async def help_command(interaction: discord.Interaction):
-    em = discord.Embed(title="PINDOLZ · pomoc", description="Automatyczne powiadomienia o meczach, ankieta dostępności po ustaleniu terminu, wydarzenia Discord, tabela, AREDL i zaplanowane wiadomości.", color=0x5865F2)
+    em = discord.Embed(title="Pomoc · Bot Discorda", description="Automatyczne powiadomienia o meczach, ankieta dostępności po ustaleniu terminu, wydarzenia Discord, tabela, AREDL i zaplanowane wiadomości.", color=0x5865F2)
     em.add_field(name="Komendy", value="`/setup-all` i `/setup*` — konfiguracja\n`/status` — stan bota i API\n`/zaplanuj` — zaplanuj wiadomość", inline=False)
     await interaction.response.send_message(embed=em, ephemeral=True)
 
