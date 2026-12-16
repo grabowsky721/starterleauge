@@ -2,6 +2,8 @@
 
 Lekki bot do śledzenia meczów PINDOLZ w StarterLeague. Obecna wersja zachowuje automatyczne powiadomienia i narzędzia konfiguracji serwera.
 
+Nazwa drużyny i logo w kartach meczowych są pobierane z danych StarterLeague. Zmiana nazwy lub logo drużyny z ID `869` powinna więc przejść do embedów automatycznie.
+
 ## Funkcje
 
 - Mecze na żywo i końcowe wyniki.
