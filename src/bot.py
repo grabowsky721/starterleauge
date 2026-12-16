@@ -2034,11 +2034,12 @@ class PindolzBot(commands.Bot):
                 log("sync", f"global błąd: {e}")
             for guild in self.guilds:
                 try:
-                    self.tree.copy_global_to(guild=guild)
-                    synced = await self.tree.sync(guild=guild)
-                    log("sync", f"{guild.name}: {len(synced)} komend (guild)")
+                    # Usuń stare kopie serwerowe; komendy są synchronizowane globalnie wyżej.
+                    self.tree.clear_commands(guild=guild)
+                    removed = await self.tree.sync(guild=guild)
+                    log("sync", f"{guild.name}: usunięto stare komendy serwerowe ({len(removed)})")
                 except Exception as e:
-                    log("sync", f"guild {guild.id}: {e}")
+                    log("sync", f"czyszczenie {guild.id}: {e}")
 
         async def start_table():
             if not self.table_update.is_running():
