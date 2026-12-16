@@ -139,6 +139,7 @@ class PindolzBot(commands.Bot):
         self.api_failures = 0
         self.api_alerted = False
         self.last_commit = None
+        self._guild_commands_cleaned: set[int] = set()
         db.init_db()
 
     async def setup_hook(self):
@@ -146,6 +147,25 @@ class PindolzBot(commands.Bot):
         for loop in self.background_loops:
             loop.start()
         await self.tree.sync()
+
+    async def _clear_legacy_guild_commands(self, guild: discord.Guild):
+        if guild.id in self._guild_commands_cleaned:
+            return
+        try:
+            # Remove old server-scoped copies; current commands are global.
+            self.tree.clear_commands(guild=guild)
+            removed = await self.tree.sync(guild=guild)
+            self._guild_commands_cleaned.add(guild.id)
+            log.info("Cleared %s legacy server commands in %s", len(removed), guild.id)
+        except discord.HTTPException:
+            log.exception("Could not clear server commands in %s", guild.id)
+
+    async def on_ready(self):
+        for guild in self.guilds:
+            await self._clear_legacy_guild_commands(guild)
+
+    async def on_guild_join(self, guild: discord.Guild):
+        await self._clear_legacy_guild_commands(guild)
 
     @property
     def background_loops(self):
