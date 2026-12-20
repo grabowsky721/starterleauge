@@ -8,7 +8,7 @@ Nazwa drużyny i logo w kartach meczowych są pobierane z danych StarterLeague. 
 
 - Mecze na żywo i końcowe wyniki.
 - Przypomnienia 60, 30 i 10 minut przed meczem.
-- Odświeżane informacje o nadchodzących meczach i wynikach.
+- Nadchodzące mecze i ostatnie wyniki dostępne na żądanie przez `/pindolz`, `/nadchodzace` i `/wyniki`.
 - Powiadomienia AREDL.
 - Wydarzenia Discord dla najbliższego meczu z ustalonym terminem.
 - Ankieta „Kto może grać?” po ustaleniu daty i godziny meczu. Przy zmianie terminu ankieta zostaje zaktualizowana.
@@ -23,6 +23,9 @@ Nazwa drużyny i logo w kartach meczowych są pobierane z danych StarterLeague. 
 - `/setup-all` — panel konfiguracji kanałów.
 - `/setup`, `/setup-live`, `/setup-tabela`, `/setup-ankiety`, `/setup-rola-sklad`, `/setup-ogloszenia`, `/setup-aredl` — konfiguracja poszczególnych kanałów i ról.
 - `/status` — stan bota, API i konfiguracji.
+- `/pindolz` — nadchodzące mecze i ostatnie wyniki.
+- `/nadchodzace` — nadchodzące mecze.
+- `/wyniki` — ostatnie wyniki.
 - `/pomoc` — skrócona pomoc.
 - `/zaplanuj` — zaplanuj wiadomość na kanale głównym.
 - `/follow` — wybierz `match` lub `team`, podaj ID i warunek zakończenia.
