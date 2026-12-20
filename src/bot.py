@@ -146,7 +146,6 @@ class PindolzBot(commands.Bot):
         self.last_commit = None
         self._guild_commands_cleaned: set[int] = set()
         self._follow_lock = asyncio.Lock()
-        self._follow_lock = asyncio.Lock()
         db.init_db()
 
     async def setup_hook(self):
@@ -177,7 +176,7 @@ class PindolzBot(commands.Bot):
     @property
     def background_loops(self):
         return (
-            self.table_update, self.daily_check, self.prematch_check, self.live_check,
+            self.table_update, self.prematch_check, self.live_check,
             self.scheduled_messages_loop, self.aredl_check, self.status_loop,
             self.poll_check, self.event_check, self.update_check, self.api_watch,
             self.loop_watchdog, self.cleanup_task,
@@ -222,27 +221,6 @@ class PindolzBot(commands.Bot):
 
     @table_update.before_loop
     async def before_table_update(self):
-        await self.before_ready()
-
-    @tasks.loop(minutes=10)
-    async def daily_check(self):
-        channel = await self.channel("main_channel_id")
-        if not channel:
-            return
-        upcoming, history = await asyncio.gather(self.fetch(self.api.get_pindolz_upcoming), self.fetch(self.api.get_pindolz_history))
-        for key, embed_obj in (("daily_upcoming_message_id", embeds.upcoming_embed(upcoming)), ("daily_history_message_id", embeds.history_embed(history))):
-            msg_id = config_int(key)
-            if msg_id:
-                try:
-                    await (await channel.fetch_message(msg_id)).edit(embed=embed_obj)
-                    continue
-                except discord.NotFound:
-                    pass
-            msg = await channel.send(embed=embed_obj)
-            db.set_config(key, str(msg.id))
-
-    @daily_check.before_loop
-    async def before_daily_check(self):
         await self.before_ready()
 
     @tasks.loop(minutes=1)
@@ -650,9 +628,9 @@ async def setup_aredl(interaction: discord.Interaction, kanal: discord.TextChann
 
 @bot.tree.command(name="pomoc", description="Lista najważniejszych funkcji bota")
 async def help_command(interaction: discord.Interaction):
-    em = discord.Embed(title="Pomoc · Bot Discorda", description="Automatyczne powiadomienia o meczach, ankieta dostępności po ustaleniu terminu, wydarzenia Discord, tabela, AREDL i zaplanowane wiadomości.", color=0x5865F2)
+    em = discord.Embed(title="Pomoc · Bot Discorda", description="Powiadomienia o meczach, ankiety dostępności, wydarzenia Discord, tabela, AREDL i zaplanowane wiadomości.", color=0x5865F2)
     embeds.add_team_branding(em)
-    em.add_field(name="Komendy", value="`/setup-all` i `/setup*` — konfiguracja\n`/status` — stan bota i API\n`/zaplanuj` — zaplanuj wiadomość\n`/follow` — obserwuj mecz lub drużynę", inline=False)
+    em.add_field(name="Komendy", value="`/pindolz` — nadchodzące mecze i wyniki\n`/nadchodzace` — nadchodzące mecze\n`/wyniki` — ostatnie wyniki\n`/setup-all` i `/setup*` — konfiguracja\n`/status` — stan bota i API\n`/zaplanuj` — zaplanuj wiadomość\n`/follow` — obserwuj mecz lub drużynę", inline=False)
     await interaction.response.send_message(embed=em, ephemeral=True)
 
 
@@ -667,6 +645,42 @@ async def status_command(interaction: discord.Interaction):
     lines = [f"API StarterLeague: {api_status}", f"Wersja: {version()}", f"Uptime: {datetime.now(TZ) - bot.started_at}"]
     lines.extend(f"{label}: {'ustawiony' if config_int(key) else 'brak'}" for label, key in CHANNEL_KEYS.items())
     await interaction.followup.send("\n".join(lines), ephemeral=True)
+
+
+@bot.tree.command(name="nadchodzace", description="Pokaż nadchodzące mecze PINDOLZ")
+async def upcoming_command(interaction: discord.Interaction):
+    await interaction.response.defer()
+    try:
+        matches = await bot.fetch(bot.api.get_pindolz_upcoming)
+    except Exception as exc:
+        await interaction.followup.send(f"Nie udało się pobrać nadchodzących meczów: `{type(exc).__name__}`.", ephemeral=True)
+        return
+    await interaction.followup.send(embed=embeds.upcoming_embed(matches))
+
+
+@bot.tree.command(name="wyniki", description="Pokaż ostatnie wyniki PINDOLZ")
+async def results_command(interaction: discord.Interaction):
+    await interaction.response.defer()
+    try:
+        matches = await bot.fetch(bot.api.get_pindolz_history)
+    except Exception as exc:
+        await interaction.followup.send(f"Nie udało się pobrać wyników: `{type(exc).__name__}`.", ephemeral=True)
+        return
+    await interaction.followup.send(embed=embeds.history_embed(matches))
+
+
+@bot.tree.command(name="pindolz", description="Pokaż nadchodzące mecze i ostatnie wyniki")
+async def pindolz_command(interaction: discord.Interaction):
+    await interaction.response.defer()
+    try:
+        upcoming, history = await asyncio.gather(
+            bot.fetch(bot.api.get_pindolz_upcoming),
+            bot.fetch(bot.api.get_pindolz_history),
+        )
+    except Exception as exc:
+        await interaction.followup.send(f"Nie udało się pobrać danych meczów: `{type(exc).__name__}`.", ephemeral=True)
+        return
+    await interaction.followup.send(embeds=[embeds.upcoming_embed(upcoming), embeds.history_embed(history)])
 
 
 @bot.tree.command(name="zaplanuj", description="Zaplanuj wiadomość na wybrany kanał")
