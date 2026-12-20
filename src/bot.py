@@ -142,6 +142,8 @@ class PindolzBot(commands.Bot):
         self.api_alerted = False
         self.last_commit = None
         self._guild_commands_cleaned: set[int] = set()
+        self._follow_lock = asyncio.Lock()
+        self._follow_lock = asyncio.Lock()
         db.init_db()
 
     async def setup_hook(self):
@@ -176,6 +178,7 @@ class PindolzBot(commands.Bot):
             self.scheduled_messages_loop, self.aredl_check, self.status_loop,
             self.poll_check, self.event_check, self.update_check, self.api_watch,
             self.loop_watchdog, self.cleanup_task,
+            self.follow_watch,
         )
 
     async def channel(self, key: str):
@@ -500,6 +503,80 @@ class PindolzBot(commands.Bot):
     async def before_cleanup_task(self):
         await self.before_ready()
 
+    @tasks.loop(seconds=60)
+    async def follow_watch(self):
+        async with self._follow_lock:
+            follows = parse_json("follows", [])
+            if not isinstance(follows, list) or not follows:
+                return
+            try:
+                live_data, upcoming, history = await asyncio.gather(
+                    self.fetch(self.api.get_live_raw),
+                    self.fetch(self.api._fetch_all_pages, "/matches/upcoming"),
+                    self.fetch(self.api._fetch_all_pages, "/matches/history"),
+                )
+            except Exception as exc:
+                log.info("Follow API check failed: %s", exc)
+                return
+            live = live_data.get("items") or []
+            all_matches = {str(m.get("id")): m for m in [*live, *upcoming, *history] if m.get("id") is not None}
+            now = datetime.now(TZ).timestamp()
+            remaining = []
+            for follow in follows:
+                if not isinstance(follow, dict):
+                    continue
+                if follow.get("until_ts") and now >= float(follow["until_ts"]):
+                    await self._finish_follow(follow, "Czas obserwowania minął.")
+                    continue
+                kind = follow.get("kind")
+                target_id = str(follow.get("target_id") or "")
+                if kind == "match":
+                    match = all_matches.get(target_id)
+                    if not match:
+                        remaining.append(follow)
+                        continue
+                    matches = [match]
+                    done = match in history or str(match.get("status", "")).casefold() in {"finished", "completed", "cancelled"}
+                elif kind == "team":
+                    matches = [m for m in all_matches.values() if any(str((m.get(side) or {}).get("id")) == target_id for side in ("team1", "team2"))]
+                    end_match_id = follow.get("end_match_id")
+                    end_match = all_matches.get(str(end_match_id)) if end_match_id else None
+                    done = bool(end_match and (end_match in history or str(end_match.get("status", "")).casefold() in {"finished", "completed", "cancelled"}))
+                else:
+                    continue
+                seen = follow.setdefault("seen", {})
+                for match in matches:
+                    mid = str(match.get("id"))
+                    score = match.get("score") or {}
+                    current = match.get("currentMap") or {}
+                    fingerprint = json.dumps({"status": match.get("status"), "date": match.get("matchDate"), "time": match.get("matchTime"), "score": score, "map": current.get("name"), "map_score": current.get("score"), "winner": match.get("winnerTeamId")}, sort_keys=True)
+                    if seen.get(mid) == fingerprint:
+                        continue
+                    if mid in seen:
+                        try:
+                            user = self.get_user(int(follow["user_id"])) or await self.fetch_user(int(follow["user_id"]))
+                            card = embeds.result_embed(match) if match in history else embeds.live_embed(match) if match in live else embeds.upcoming_embed([match])
+                            await user.send(embed=card)
+                        except (discord.HTTPException, KeyError, ValueError) as exc:
+                            log.info("Could not notify follow user: %s", exc)
+                    seen[mid] = fingerprint
+                if done:
+                    await self._finish_follow(follow, "Mecz kończący obserwowanie zakończył się.")
+                    continue
+                remaining.append(follow)
+            db.set_config("follows", json.dumps(remaining, ensure_ascii=False))
+
+    async def _finish_follow(self, follow: dict, reason: str):
+        try:
+            user = self.get_user(int(follow["user_id"])) or await self.fetch_user(int(follow["user_id"]))
+            await user.send(f"Obserwowanie `{follow.get('kind')}` ID `{follow.get('target_id')}` zakończone. {reason}")
+        except (discord.HTTPException, KeyError, ValueError):
+            pass
+
+    @follow_watch.before_loop
+    async def before_follow_watch(self):
+        await self.before_ready()
+
 
 bot = PindolzBot()
 
@@ -572,7 +649,7 @@ async def setup_aredl(interaction: discord.Interaction, kanal: discord.TextChann
 async def help_command(interaction: discord.Interaction):
     em = discord.Embed(title="Pomoc · Bot Discorda", description="Automatyczne powiadomienia o meczach, ankieta dostępności po ustaleniu terminu, wydarzenia Discord, tabela, AREDL i zaplanowane wiadomości.", color=0x5865F2)
     embeds.add_team_branding(em)
-    em.add_field(name="Komendy", value="`/setup-all` i `/setup*` — konfiguracja\n`/status` — stan bota i API\n`/zaplanuj` — zaplanuj wiadomość", inline=False)
+    em.add_field(name="Komendy", value="`/setup-all` i `/setup*` — konfiguracja\n`/status` — stan bota i API\n`/zaplanuj` — zaplanuj wiadomość\n`/follow` — obserwuj mecz lub drużynę", inline=False)
     await interaction.response.send_message(embed=em, ephemeral=True)
 
 
@@ -613,6 +690,56 @@ async def schedule_message(interaction: discord.Interaction, termin: str, tresc:
     db.set_config(f"sched_msg_{seq}", json.dumps({"at": due.isoformat(), "text": tresc, "channel_id": channel_id}, ensure_ascii=False))
     db.set_config("sched_msg_seq", str(seq + 1))
     await interaction.response.send_message(f"Wiadomość zaplanowana na <t:{int(due.timestamp())}:F>.", ephemeral=True)
+
+
+@bot.tree.command(name="follow", description="Obserwuj mecze drużyny albo jeden mecz")
+@app_commands.describe(
+    typ="Co obserwować: jeden mecz albo drużynę",
+    id="ID meczu lub ID drużyny w StarterLeague",
+    godziny="Zakończ obserwowanie po tylu godzinach",
+    end_match_id="Dla drużyny: zakończ po zakończeniu tego meczu",
+)
+@app_commands.choices(typ=[app_commands.Choice(name="Mecz", value="match"), app_commands.Choice(name="Drużyna", value="team")])
+async def follow_command(
+    interaction: discord.Interaction,
+    typ: app_commands.Choice[str],
+    id: app_commands.Range[int, 1, 2_147_483_647],
+    godziny: app_commands.Range[int, 1, 720] | None = None,
+    end_match_id: app_commands.Range[int, 1, 2_147_483_647] | None = None,
+):
+    kind = typ.value
+    if kind == "match" and end_match_id is not None:
+        await interaction.response.send_message("`end_match_id` służy do obserwowania drużyny. Mecz kończy obserwowanie automatycznie.", ephemeral=True)
+        return
+    if kind == "team" and godziny is None and end_match_id is None:
+        await interaction.response.send_message("Dla drużyny podaj `godziny` albo `end_match_id`.", ephemeral=True)
+        return
+    follows = parse_json("follows", [])
+    if not isinstance(follows, list):
+        follows = []
+    duplicate = next((f for f in follows if f.get("user_id") == interaction.user.id and f.get("kind") == kind and str(f.get("target_id")) == str(id)), None)
+    if duplicate:
+        await interaction.response.send_message("Już obserwujesz ten cel. Poczekaj na powiadomienia albo wygaśnięcie obserwowania.", ephemeral=True)
+        return
+    entry = {
+        "user_id": interaction.user.id,
+        "kind": kind,
+        "target_id": id,
+        "end_match_id": end_match_id,
+        "until_ts": datetime.now(TZ).timestamp() + int(godziny) * 3600 if godziny is not None else None,
+        "seen": {},
+    }
+    follows.append(entry)
+    db.set_config("follows", json.dumps(follows, ensure_ascii=False))
+    if kind == "match":
+        ending = f"do zakończenia meczu lub przez {godziny} godz." if godziny else "do zakończenia meczu"
+        target = f"meczu ID `{id}`"
+    else:
+        ending = f"przez {godziny} godz." if godziny else f"do zakończenia meczu ID `{end_match_id}`"
+        if godziny and end_match_id:
+            ending += f" albo do zakończenia meczu ID `{end_match_id}`"
+        target = f"drużyny ID `{id}`"
+    await interaction.response.send_message(f"Obserwujesz {target} — {ending}. Powiadomienia wyślę w DM.", ephemeral=True)
 
 
 if __name__ == "__main__":

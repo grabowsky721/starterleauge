@@ -13,6 +13,7 @@ Nazwa drużyny i logo w kartach meczowych są pobierane z danych StarterLeague. 
 - Wydarzenia Discord dla najbliższego meczu z ustalonym terminem.
 - Ankieta „Kto może grać?” po ustaleniu daty i godziny meczu. Przy zmianie terminu ankieta zostaje zaktualizowana.
 - Zaplanowane wiadomości.
+- `/follow` — śledzenie meczu przez określony czas lub do jego końca; śledzenie drużyny przez określony czas albo do końca meczu wskazanego przez ID. Zmiany są wysyłane w DM.
 - Status bota, kontrola API i GitHuba oraz watchdog.
 - Tabela ligi o 8:00, 18:00, 20:00, 21:30 i 23:00.
 - Codzienne czyszczenie starych danych o 4:00.
@@ -24,6 +25,7 @@ Nazwa drużyny i logo w kartach meczowych są pobierane z danych StarterLeague. 
 - `/status` — stan bota, API i konfiguracji.
 - `/pomoc` — skrócona pomoc.
 - `/zaplanuj` — zaplanuj wiadomość na kanale głównym.
+- `/follow` — wybierz `match` lub `team`, podaj ID i warunek zakończenia.
 
 ## Uruchomienie
 
