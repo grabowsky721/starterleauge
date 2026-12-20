@@ -104,6 +104,46 @@ class AvailabilityView(discord.ui.View):
             self.add_item(AvailabilityButton(mid, vote))
 
 
+class PollRoleSelect(discord.ui.RoleSelect):
+    def __init__(self):
+        super().__init__(placeholder="Wybierz role do oznaczania w ankietach", min_values=0, max_values=5)
+
+    async def callback(self, interaction: discord.Interaction):
+        self.view.role_ids = [role.id for role in self.values]
+        await interaction.response.edit_message(embed=self.view.make_embed(), view=self.view)
+
+
+class PollRoleView(discord.ui.View):
+    def __init__(self, owner_id: int):
+        super().__init__(timeout=300)
+        self.owner_id = owner_id
+        roles = parse_json("poll_role_ids", [])
+        self.role_ids = [int(role_id) for role_id in roles] if isinstance(roles, list) else []
+        self.add_item(PollRoleSelect())
+
+    def make_embed(self):
+        em = discord.Embed(title="Role do ankiet", description="Wybierz do 5 ról, które bot oznaczy przy publikacji nowej ankiety.", color=0x5865F2)
+        em.add_field(name="Wybrane role", value=" ".join(f"<@&{rid}>" for rid in self.role_ids) or "Brak", inline=False)
+        return em
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.owner_id:
+            await interaction.response.send_message("Tylko osoba, która otworzyła panel, może go zmieniać.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="Zapisz", style=discord.ButtonStyle.success, row=1)
+    async def save(self, interaction: discord.Interaction, button: discord.ui.Button):
+        db.set_config("poll_role_ids", json.dumps(self.role_ids))
+        await interaction.response.edit_message(embed=self.make_embed(), view=None)
+        await interaction.followup.send("Zapisano role do oznaczania w ankietach.", ephemeral=True)
+
+    @discord.ui.button(label="Wyczyść", style=discord.ButtonStyle.danger, row=1)
+    async def clear(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.role_ids = []
+        await interaction.response.edit_message(embed=self.make_embed(), view=self)
+
+
 def availability_embed(info: dict, votes: dict) -> discord.Embed:
     counts = {key: sum(value == key for value in votes.values()) for key in ("yes", "no", "maybe")}
     when = f"<t:{int(info.get('ts') or 0)}:F>" if info.get("ts") else "termin nieustalony"
@@ -360,7 +400,11 @@ class PindolzBot(commands.Bot):
         message_key = f"poll_msg_{mid}"
         saved = db.get_config(message_key)
         if not saved:
-            msg = await channel.send(embed=availability_embed(info, {}), view=AvailabilityView(mid))
+            role_ids = parse_json("poll_role_ids", [])
+            role_ids = [int(role_id) for role_id in role_ids] if isinstance(role_ids, list) else []
+            content = " ".join(f"<@&{role_id}>" for role_id in role_ids) or None
+            allowed = discord.AllowedMentions(roles=bool(role_ids), users=False, everyone=False)
+            msg = await channel.send(content=content, embed=availability_embed(info, {}), view=AvailabilityView(mid), allowed_mentions=allowed)
             db.set_config(message_key, f"{channel.id}:{msg.id}")
             db.set_config(f"poll_info_{mid}", json.dumps(info))
             db.set_config(f"poll_votes_{mid}", "{}")
@@ -609,6 +653,15 @@ async def setup_lineup_role(interaction: discord.Interaction, rola: discord.Role
         return
     db.set_config("active_lineup_role_id", str(rola.id) if rola else None)
     await interaction.response.send_message(f"Rola składu: {rola.mention if rola else 'wyłączona'}.", ephemeral=True)
+
+
+@bot.tree.command(name="ankieta-role", description="Wybierz role oznaczane przy nowych ankietach dostępności")
+async def poll_roles_command(interaction: discord.Interaction):
+    if not setup_owner(interaction):
+        await interaction.response.send_message("Tylko właściciel serwera może konfigurować role ankiet.", ephemeral=True)
+        return
+    view = PollRoleView(interaction.user.id)
+    await interaction.response.send_message(embed=view.make_embed(), view=view, ephemeral=True)
 
 
 @bot.tree.command(name="setup-ogloszenia", description="Ustaw kanał ogłoszeń")

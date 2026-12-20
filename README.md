@@ -22,6 +22,7 @@ Nazwa drużyny i logo w kartach meczowych są pobierane z danych StarterLeague. 
 
 - `/setup-all` — panel konfiguracji kanałów.
 - `/setup`, `/setup-live`, `/setup-tabela`, `/setup-ankiety`, `/setup-rola-sklad`, `/setup-ogloszenia`, `/setup-aredl` — konfiguracja poszczególnych kanałów i ról.
+- `/ankieta-role` — wybierz role oznaczane przy nowych ankietach dostępności.
 - `/status` — stan bota, API i konfiguracji.
 - `/pindolz` — nadchodzące mecze i ostatnie wyniki.
 - `/nadchodzace` — nadchodzące mecze.
