@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import sys
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -14,6 +15,8 @@ import requests
 from discord import app_commands
 from discord.ext import commands, tasks
 from dotenv import load_dotenv
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src import db, embeds
 from src.client import PINDOLZ_TEAM_ID, StarterLeagueClient
