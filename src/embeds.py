@@ -97,6 +97,8 @@ def add_team_branding(em: discord.Embed, team_name: str | None = None, team_id: 
 
 def _base(title: str, color: int, description: str | None = None, match: dict | None = None, team: dict | None = None) -> discord.Embed:
     team = team or _team_data(match)
+    if not team and match:
+        team = match.get("team1") or {}
     name = str(team.get("name") or DEFAULT_TEAM_NAME)
     em = discord.Embed(title=title, description=description, color=color, timestamp=datetime.now(TZ))
     return add_team_branding(em, team_name=name, team_data=team)
@@ -138,7 +140,8 @@ def _add_match_link(em: discord.Embed, match: dict | None = None) -> None:
 
 def upcoming_embed(matches: list[dict]) -> discord.Embed:
     first = matches[0] if matches else None
-    em = _base(f"Nadchodzące mecze {_team_name(first)}", 0xF59E0B, match=first)
+    title = f"Nadchodzące mecze {_team_name(first)}" if _team_data(first) else "Nadchodzący mecz"
+    em = _base(title, 0xF59E0B, match=first)
     if not matches:
         em.description = "Brak zaplanowanych meczów."
         return em
@@ -177,9 +180,11 @@ def prematch_embed(match: dict, minutes: int = 30) -> discord.Embed:
 
 
 def live_embed(match: dict) -> discord.Embed:
-    name = _team_name(match)
+    tracked = bool(_team_data(match))
+    name = _team_name(match) if tracked else "Mecz"
     teams = f"## {_team_name(match, 'team1')} vs {_team_name(match, 'team2')}"
-    em = _base(f"🔴 LIVE · {name} gra teraz", 0xEF4444, teams, match=match)
+    title = f"🔴 LIVE · {name} gra teraz" if tracked else "🔴 LIVE · Mecz na żywo"
+    em = _base(title, 0xEF4444, teams, match=match)
     current = match.get("currentMap") or {}
     score = current.get("score") or {}
     em.add_field(name="Mapa", value=current.get("name") or "—", inline=True)
@@ -193,8 +198,11 @@ def live_embed(match: dict) -> discord.Embed:
 
 
 def match_started_embed(match: dict) -> discord.Embed:
-    name = _team_name(match)
-    em = _base(f"🟢 Mecz {name} właśnie się zaczął", 0x22C55E, f"## {name} ⚔️ {_opponent(match)}", match=match)
+    tracked = bool(_team_data(match))
+    name = _team_name(match) if tracked else "Mecz"
+    title = f"🟢 Mecz {name} właśnie się zaczął" if tracked else "🟢 Mecz właśnie się zaczął"
+    description = f"## {name} ⚔️ {_opponent(match)}" if tracked else f"## {_team_name(match, 'team1')} vs {_team_name(match, 'team2')}"
+    em = _base(title, 0x22C55E, description, match=match)
     em.add_field(name="Dywizja", value=match.get("division") or "—", inline=True)
     em.add_field(name="Format", value=f"Bo{match.get('bestOf') or '?'}", inline=True)
     _add_match_link(em, match)
@@ -202,10 +210,14 @@ def match_started_embed(match: dict) -> discord.Embed:
 
 
 def result_embed(match: dict) -> discord.Embed:
-    name = _team_name(match)
+    tracked = bool(_team_data(match))
+    name = _team_name(match) if tracked else ""
     winner = match.get("winnerTeamId")
-    won = winner == TEAM_ID if winner is not None else None
-    title, color = (f"🏆 Zwycięstwo {name}", 0x22C55E) if won else (f"💔 Porażka {name}", 0xEF4444) if won is False else (f"📊 Wynik meczu {name}", 0x8B5CF6)
+    try:
+        won = int(winner) == TEAM_ID if winner is not None else None
+    except (TypeError, ValueError):
+        won = None
+    title, color = ((f"🏆 Zwycięstwo {name}", 0x22C55E) if won else (f"💔 Porażka {name}", 0xEF4444) if won is False else (f"📊 Wynik meczu {name}", 0x8B5CF6)) if tracked else ("📊 Wynik meczu", 0x8B5CF6)
     em = _base(title, color, f"## {_team_name(match, 'team1')} **{_score(match)}** {_team_name(match, 'team2')}", match=match)
     em.add_field(name="Data", value=match.get("matchDate") or "—", inline=True)
     em.add_field(name="Dywizja", value=match.get("division") or "—", inline=True)
