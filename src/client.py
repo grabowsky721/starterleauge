@@ -72,7 +72,14 @@ class StarterLeagueClient:
     def _is_pindolz(self, match: dict) -> bool:
         t1 = match.get("team1") or {}
         t2 = match.get("team2") or {}
-        return t1.get("id") == PINDOLZ_TEAM_ID or t2.get("id") == PINDOLZ_TEAM_ID
+        try:
+            return int(t1.get("id") or 0) == PINDOLZ_TEAM_ID or int(t2.get("id") or 0) == PINDOLZ_TEAM_ID
+        except (TypeError, ValueError):
+            return False
+
+    def is_pindolz_match(self, match: dict) -> bool:
+        """Whether a match contains the configured PINDOLZ team ID."""
+        return self._is_pindolz(match)
 
     def _fetch_all_pages(self, path: str) -> list[dict]:
         items: list[dict] = []

@@ -293,6 +293,7 @@ class PindolzBot(commands.Bot):
         channel = await self.channel("live_channel_id") or await self.channel("main_channel_id")
         if not channel:
             return
+        live = [match for match in live if self.api.is_pindolz_match(match)]
         live_ids = set()
         for match in live:
             mid = int(match["id"])
