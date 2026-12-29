@@ -51,6 +51,28 @@ def opponent(match: dict) -> str:
     return embeds._opponent(match)
 
 
+def match_opponent_data(match: dict) -> dict:
+    for side in ("team1", "team2"):
+        team = match.get(side) or {}
+        try:
+            if int(team.get("id") or 0) != PINDOLZ_TEAM_ID:
+                return team
+        except (TypeError, ValueError):
+            continue
+    return {}
+
+
+def map_names(match: dict) -> list[str]:
+    values = match.get("maps") or match.get("mapScores") or match.get("playedMaps") or []
+    names = []
+    if isinstance(values, list):
+        for item in values:
+            name = item.get("name") or item.get("map") or item.get("mapName") if isinstance(item, dict) else item
+            if isinstance(name, str) and name.strip():
+                names.append(name.strip())
+    return names
+
+
 def config_int(key: str) -> int | None:
     return db.get_config_int(key)
 
@@ -144,6 +166,47 @@ class PollRoleView(discord.ui.View):
         await interaction.response.edit_message(embed=self.make_embed(), view=self)
 
 
+class TrainingPollButton(discord.ui.DynamicItem[discord.ui.Button], template=r"training:(?P<poll_id>\d+):(?P<index>\d+)"):
+    def __init__(self, poll_id: str, index: int):
+        poll = parse_json(f"training_poll_{poll_id}", {})
+        options = poll.get("options") or []
+        label = options[index] if 0 <= index < len(options) else "Termin treningu"
+        super().__init__(discord.ui.Button(label=label[:80], style=discord.ButtonStyle.primary, custom_id=f"training:{poll_id}:{index}"))
+        self.poll_id, self.index = poll_id, index
+
+    @classmethod
+    async def from_custom_id(cls, interaction: discord.Interaction, item: discord.ui.Button, match: re.Match[str], /):
+        return cls(match["poll_id"], int(match["index"]))
+
+    async def callback(self, interaction: discord.Interaction):
+        poll = parse_json(f"training_poll_{self.poll_id}", {})
+        if not poll:
+            await interaction.response.send_message("Ta ankieta już nie jest dostępna.", ephemeral=True)
+            return
+        votes = poll.setdefault("votes", {})
+        if votes.get(str(interaction.user.id)) == self.index:
+            votes.pop(str(interaction.user.id), None)
+        else:
+            votes[str(interaction.user.id)] = self.index
+        db.set_config(f"training_poll_{self.poll_id}", json.dumps(poll, ensure_ascii=False))
+        await interaction.response.edit_message(embed=training_poll_embed(poll), view=TrainingPollView(self.poll_id, poll["options"]))
+
+
+class TrainingPollView(discord.ui.View):
+    def __init__(self, poll_id: str, options: list[str]):
+        super().__init__(timeout=None)
+        for index, option in enumerate(options[:5]):
+            self.add_item(TrainingPollButton(poll_id, index))
+
+
+def training_poll_embed(poll: dict) -> discord.Embed:
+    votes = poll.get("votes") or {}
+    counts = [sum(value == idx for value in votes.values()) for idx in range(len(poll.get("options") or []))]
+    em = discord.Embed(title="Ankieta terminu treningu", color=0x5865F2)
+    em.description = "\n".join(f"**{idx + 1}.** {option} — **{counts[idx]}**" for idx, option in enumerate(poll.get("options") or []))
+    return em
+
+
 def availability_embed(info: dict, votes: dict) -> discord.Embed:
     counts = {key: sum(value == key for value in votes.values()) for key in ("yes", "no", "maybe")}
     when = f"<t:{int(info.get('ts') or 0)}:F>" if info.get("ts") else "termin nieustalony"
@@ -190,6 +253,7 @@ class PindolzBot(commands.Bot):
 
     async def setup_hook(self):
         self.add_dynamic_items(AvailabilityButton)
+        self.add_dynamic_items(TrainingPollButton)
         for loop in self.background_loops:
             loop.start()
         await self.tree.sync()
@@ -277,6 +341,27 @@ class PindolzBot(commands.Bot):
                 if threshold - 1 < minutes <= threshold and not db.get_config(key):
                     await self.send_main(embed=embeds.prematch_embed(match, minutes=threshold))
                     db.set_config(key, "1")
+        reminders = parse_json("dm_reminders", {})
+        if isinstance(reminders, dict):
+            for match in upcoming:
+                mid, dt = match.get("id"), match_datetime(match)
+                if not mid or not dt:
+                    continue
+                minutes = (dt - now).total_seconds() / 60
+                for user_id, lead in reminders.items():
+                    try:
+                        user_id, lead = int(user_id), int(lead)
+                    except (TypeError, ValueError):
+                        continue
+                    reminder_key = f"dm_reminded_{user_id}_{mid}_{lead}"
+                    if db.get_config(reminder_key) or not (lead - 1 < minutes <= lead):
+                        continue
+                    try:
+                        user = self.get_user(user_id) or await self.fetch_user(user_id)
+                        await user.send(embed=embeds.prematch_embed(match, minutes=lead))
+                        db.set_config(reminder_key, "1")
+                    except discord.HTTPException as exc:
+                        log.info("Could not send match reminder to %s: %s", user_id, exc)
 
     @prematch_check.before_loop
     async def before_prematch_check(self):
@@ -392,6 +477,33 @@ class PindolzBot(commands.Bot):
         if not channel:
             return
         upcoming = await self.fetch(self.api.get_pindolz_upcoming)
+        history = await self.fetch(self.api.get_pindolz_history)
+        for scheduled in upcoming:
+            sid = str(scheduled.get("id") or "")
+            if not sid:
+                continue
+            snapshot = {"date": scheduled.get("matchDate"), "time": scheduled.get("matchTime"), "opponent": opponent(scheduled), "division": scheduled.get("division")}
+            key = f"match_snapshot_{sid}"
+            previous = parse_json(key, None)
+            if previous is None:
+                db.set_config(key, json.dumps(snapshot, ensure_ascii=False))
+            elif previous != snapshot:
+                changes = []
+                for field, label in (("date", "termin"), ("time", "godzina"), ("opponent", "przeciwnik"), ("division", "dywizja")):
+                    if previous.get(field) != snapshot.get(field):
+                        changes.append(f"{label}: `{previous.get(field) or '—'}` → `{snapshot.get(field) or '—'}`")
+                if changes:
+                    await self.send_main(content=f"🔄 Zmiana meczu PINDOLZ vs **{snapshot['opponent']}** (ID `{sid}`): " + " · ".join(changes))
+                db.set_config(key, json.dumps(snapshot, ensure_ascii=False))
+        active_ids = {str(item.get("id")) for item in upcoming}
+        for previous_id in parse_json("tracked_upcoming_ids", []):
+            if str(previous_id) in active_ids or db.get_config(f"match_removed_{previous_id}"):
+                continue
+            ended = next((item for item in history if str(item.get("id")) == str(previous_id)), None)
+            if ended and (ended.get("status") or "").casefold() in {"cancelled", "canceled"}:
+                await self.send_main(content=f"❌ Mecz PINDOLZ ID `{previous_id}` został odwołany.")
+                db.set_config(f"match_removed_{previous_id}", "1")
+        db.set_config("tracked_upcoming_ids", json.dumps(sorted(active_ids)))
         eligible = [(dt, match) for match in upcoming if (dt := match_datetime(match)) and dt > datetime.now(TZ) and match.get("matchDate") and match.get("matchTime")]
         if not eligible:
             return
@@ -656,6 +768,15 @@ async def setup_lineup_role(interaction: discord.Interaction, rola: discord.Role
     await interaction.response.send_message(f"Rola składu: {rola.mention if rola else 'wyłączona'}.", ephemeral=True)
 
 
+@bot.tree.command(name="setup-kapitan", description="Ustaw rolę uprawnioną do panelu kapitana")
+async def setup_captain_role(interaction: discord.Interaction, rola: discord.Role):
+    if not setup_owner(interaction):
+        await interaction.response.send_message("Tylko właściciel serwera może ustawić rolę kapitana.", ephemeral=True)
+        return
+    db.set_config("captain_role_id", str(rola.id))
+    await interaction.response.send_message(f"Rola panelu kapitana: {rola.mention}.", ephemeral=True)
+
+
 @bot.tree.command(name="ankieta-role", description="Wybierz role oznaczane przy nowych ankietach dostępności")
 async def poll_roles_command(interaction: discord.Interaction):
     if not setup_owner(interaction):
@@ -684,7 +805,7 @@ async def setup_aredl(interaction: discord.Interaction, kanal: discord.TextChann
 async def help_command(interaction: discord.Interaction):
     em = discord.Embed(title="Pomoc · Bot Discorda", description="Powiadomienia o meczach, ankiety dostępności, wydarzenia Discord, tabela, AREDL i zaplanowane wiadomości.", color=0x5865F2)
     embeds.add_team_branding(em)
-    em.add_field(name="Komendy", value="`/pindolz` — nadchodzące mecze i wyniki\n`/nadchodzace` — nadchodzące mecze\n`/wyniki` — ostatnie wyniki\n`/setup-all` i `/setup*` — konfiguracja\n`/status` — stan bota i API\n`/zaplanuj` — zaplanuj wiadomość\n`/follow` — obserwuj mecz lub drużynę", inline=False)
+    em.add_field(name="Komendy", value="`/pindolz`, `/nadchodzace`, `/wyniki` — mecze\n`/przeciwnik`, `/mapy` — statystyki\n`/trening-ankieta` — wybór terminu treningu\n`/przypomnij` — prywatne przypomnienie\n`/panel-kapitana` — ankieta i najbliższy mecz\n`/setup-all` i `/setup*` — konfiguracja\n`/status` — stan bota i API\n`/zaplanuj` — zaplanuj wiadomość\n`/follow` — obserwuj mecz lub drużynę", inline=False)
     await interaction.response.send_message(embed=em, ephemeral=True)
 
 
@@ -761,6 +882,113 @@ async def schedule_message(interaction: discord.Interaction, termin: str, tresc:
     db.set_config(f"sched_msg_{seq}", json.dumps({"at": due.isoformat(), "text": tresc, "channel_id": channel_id}, ensure_ascii=False))
     db.set_config("sched_msg_seq", str(seq + 1))
     await interaction.response.send_message(f"Wiadomość zaplanowana na <t:{int(due.timestamp())}:F>.", ephemeral=True)
+
+
+@bot.tree.command(name="przypomnij", description="Włącz prywatne przypomnienie o meczu")
+@app_commands.describe(minuty="Ile minut przed meczem wysłać DM; 0 wyłącza przypomnienie")
+async def match_reminder_command(interaction: discord.Interaction, minuty: app_commands.Range[int, 0, 1440]):
+    reminders = parse_json("dm_reminders", {})
+    if not isinstance(reminders, dict):
+        reminders = {}
+    if minuty == 0:
+        reminders.pop(str(interaction.user.id), None)
+        db.set_config("dm_reminders", json.dumps(reminders))
+        await interaction.response.send_message("Prywatne przypomnienia o meczach wyłączone.", ephemeral=True)
+        return
+    reminders[str(interaction.user.id)] = minuty
+    db.set_config("dm_reminders", json.dumps(reminders))
+    await interaction.response.send_message(f"Wyślę Ci prywatną wiadomość {minuty} min przed każdym zaplanowanym meczem PINDOLZ. Upewnij się, że możesz odbierać DM-y od bota.", ephemeral=True)
+
+
+@bot.tree.command(name="przeciwnik", description="Bilans i historię meczów z przeciwnikiem")
+@app_commands.describe(druzyna="Nazwa obecnego lub dawnego przeciwnika")
+async def opponent_stats_command(interaction: discord.Interaction, druzyna: str):
+    await interaction.response.defer(ephemeral=True)
+    try:
+        history = await bot.fetch(bot.api.get_pindolz_history)
+    except Exception as exc:
+        await interaction.followup.send(f"Nie udało się pobrać historii: `{type(exc).__name__}`.", ephemeral=True)
+        return
+    matches = [m for m in history if opponent(m).casefold() == druzyna.strip().casefold()]
+    if not matches:
+        await interaction.followup.send(f"Nie znaleziono meczów z drużyną **{druzyna}**.", ephemeral=True)
+        return
+    wins = losses = draws = 0
+    for match in matches:
+        winner = match.get("winnerTeamId")
+        try:
+            winner = int(winner) if winner is not None else None
+        except (TypeError, ValueError):
+            winner = None
+        wins += winner == PINDOLZ_TEAM_ID
+        losses += winner not in (None, PINDOLZ_TEAM_ID)
+        draws += winner is None
+    em = discord.Embed(title=f"PINDOLZ vs {opponent(matches[0])}", description=f"Mecze: **{len(matches)}** · Wygrane: **{wins}** · Przegrane: **{losses}** · Nierozstrzygnięte: **{draws}**", color=0x5865F2)
+    em.add_field(name="Ostatnie spotkania", value="\n".join(f"{m.get('matchDate') or '—'} · {embeds._score(m)}" for m in matches[:10]), inline=False)
+    await interaction.followup.send(embed=em, ephemeral=True)
+
+
+@bot.tree.command(name="mapy", description="Statystyki map PINDOLZ z dostępnej historii")
+async def map_stats_command(interaction: discord.Interaction):
+    await interaction.response.defer(ephemeral=True)
+    try:
+        history = await bot.fetch(bot.api.get_pindolz_history)
+    except Exception as exc:
+        await interaction.followup.send(f"Nie udało się pobrać historii: `{type(exc).__name__}`.", ephemeral=True)
+        return
+    stats: dict[str, int] = {}
+    for match in history:
+        for name in set(map_names(match)):
+            stats[name] = stats.get(name, 0) + 1
+    if not stats:
+        await interaction.followup.send("API historii nie udostępnia nazw map dla zakończonych meczów.", ephemeral=True)
+        return
+    em = discord.Embed(title="Mapy PINDOLZ", description="\n".join(f"**{name}** — {count} meczów" for name, count in sorted(stats.items(), key=lambda item: (-item[1], item[0]))), color=0x5865F2)
+    await interaction.followup.send(embed=em, ephemeral=True)
+
+
+@bot.tree.command(name="trening-ankieta", description="Opublikuj ankietę na termin treningu")
+@app_commands.describe(terminy="2–5 terminów rozdzielonych średnikiem, np. 2026-12-22 18:00; 2026-12-23 19:00")
+async def training_poll_command(interaction: discord.Interaction, terminy: str):
+    if not interaction.guild or not (interaction.user.guild_permissions.manage_events or setup_owner(interaction)):
+        await interaction.response.send_message("Tylko właściciel lub osoba z uprawnieniem Zarządzanie wydarzeniami może tworzyć ankiety treningu.", ephemeral=True)
+        return
+    options = [item.strip() for item in terminy.split(";") if item.strip()]
+    if not 2 <= len(options) <= 5 or any(len(item) > 80 for item in options):
+        await interaction.response.send_message("Podaj od 2 do 5 terminów, rozdzielając je średnikiem.", ephemeral=True)
+        return
+    channel = await bot.channel("poll_channel_id")
+    if not channel:
+        await interaction.response.send_message("Najpierw ustaw kanał ankiet przez `/setup-ankiety`.", ephemeral=True)
+        return
+    poll_id = str(interaction.id)
+    poll = {"options": options, "votes": {}, "creator": interaction.user.id}
+    db.set_config(f"training_poll_{poll_id}", json.dumps(poll, ensure_ascii=False))
+    msg = await channel.send(embed=training_poll_embed(poll), view=TrainingPollView(poll_id, options))
+    db.set_config(f"training_poll_message_{poll_id}", f"{channel.id}:{msg.id}")
+    await interaction.response.send_message(f"Ankieta treningu opublikowana na {channel.mention}.", ephemeral=True)
+
+
+@bot.tree.command(name="panel-kapitana", description="Podgląd ankiety i najbliższego meczu")
+async def captain_panel_command(interaction: discord.Interaction):
+    role_id = config_int("captain_role_id")
+    member = interaction.user
+    allowed = setup_owner(interaction) or (role_id and any(role.id == role_id for role in getattr(member, "roles", [])))
+    if not allowed:
+        await interaction.response.send_message("Panel dostępny dla właściciela i roli kapitana ustawionej przez `/setup-kapitan`.", ephemeral=True)
+        return
+    upcoming = await bot.fetch(bot.api.get_pindolz_upcoming)
+    upcoming = sorted((m for m in upcoming if match_datetime(m)), key=match_datetime)
+    if not upcoming:
+        await interaction.response.send_message("Brak zaplanowanych meczów PINDOLZ.", ephemeral=True)
+        return
+    match = upcoming[0]
+    mid = int(match["id"])
+    votes = parse_json(f"poll_votes_{mid}", {})
+    counts = {key: sum(value == key for value in votes.values()) for key in ("yes", "no", "maybe")} if isinstance(votes, dict) else {}
+    em = discord.Embed(title="Panel kapitana", description=f"Najbliższy mecz: **PINDOLZ vs {opponent(match)}**\nTermin: {match.get('matchDate') or '—'} {match.get('matchTime') or ''}", color=0x5865F2)
+    em.add_field(name="Ankieta dostępności", value=f"Mogę: {counts.get('yes', 0)} · Nie mogę: {counts.get('no', 0)} · Nie wiem: {counts.get('maybe', 0)}", inline=False)
+    await interaction.response.send_message(embed=em, ephemeral=True)
 
 
 @bot.tree.command(name="follow", description="Obserwuj mecze drużyny albo jeden mecz")
